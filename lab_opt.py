@@ -1,5 +1,6 @@
 "1d optimization"
 from math import sin, cos, atan, log1p, ceil
+import heapq
 import numpy as np
 import matplotlib.pyplot as plt
 
@@ -35,84 +36,120 @@ def brute_force(F, a, b, eps):
 
 
 def bitwise(F, a, b, eps):
-    """Поразрядный поиск: идём шагом h, пока f убывает; иначе
-    разворачиваемся и уменьшаем шаг в 4 раза."""
-    x, h = a, (b - a) / 4
+    """Поразрядный поиск (методичка, 2.3). Идём с шагом h, пока f убывает.
+    Как только f(x_i) <= f(x_{i+1}) (или следующая точка вышла за отрезок),
+    шаг уменьшаем в 4 раза и идём в обратную сторону, начиная с последней
+    вычисленной точки. Конец: проход закончен и |h| <= eps."""
+    x, h = a, (b - a) / 4                 # начальный шаг, как в примере 2.4
     fx = F(x)
-    while abs(h) > eps / 4:
-        xn = x + h
-        if a <= xn <= b:
+    xbest, fbest = x, fx
+    while True:
+        while True:                       # проход в текущем направлении
+            xn = x + h
+            if not (a <= xn <= b):        # точка совпала/вышла за конец отрезка
+                break
             fn = F(xn)
-            if fn < fx:
+            if fn < fbest:
+                xbest, fbest = xn, fn
+            if fn < fx:                   # f убывает - идём дальше
                 x, fx = xn, fn
-                continue
+            else:                         # f(x_i) <= f(x_{i+1}): проход окончен,
+                x, fx = xn, fn            # новый проход начнём из x_{i+1}
+                break
+        if abs(h) <= eps:
+            return xbest
         h = -h / 4
-    return x
 
 
-def dichotomy(F, a, b, eps):
-    """Дихотомия - логика из старого 4.py (сетка из 5 точек, отрезок
-    сжимается вдвое), только f передаётся параметром и нет печати."""
-    def build_grid(a, b):
-        return [a + i * (b - a) / 4 for i in range(5)]
-
-    grid = build_grid(a, b)
-    phi_vals = list(map(F, grid))
-    while (b - a) > eps:
-        min_ind = phi_vals.index(min(phi_vals))
-        if min_ind == 0:
-            a_new, b_new = grid[0], grid[1]
-        elif min_ind == 4:
-            a_new, b_new = grid[-2], grid[-1]
+def dichotomy(F, a, b, eps, delta=None):
+    """Дихотомия (методичка, 2.4): x1,x2 вблизи середины, расстояние delta
+    (0 < delta < 2*eps; как в примере 2.5 берём 0.2*eps). Конец, когда
+    eps_n = (b-a)/2 <= eps. Два вычисления f на итерацию."""
+    if delta is None:
+        delta = 0.2 * eps
+    while True:
+        x1 = (a + b - delta) / 2
+        x2 = (a + b + delta) / 2
+        if F(x1) <= F(x2):
+            b = x2
         else:
-            a_new, b_new = grid[min_ind - 1], grid[min_ind + 1]
-        a, b = a_new, b_new
-        grid = build_grid(a, b)
-        phi_vals = list(map(F, grid))
+            a = x1
+        if (b - a) / 2 <= eps:
+            break
     return (a + b) / 2
 
 
 def golden(F, a, b, eps):
-    """Золотое сечение - та же логика, что в старом 4.py, но значения
-    f(x1), f(x2) запоминаются: одно вычисление f на итерацию."""
-    x1 = b - (b - a) / GOLDEN
-    x2 = a + (b - a) / GOLDEN
+    """Золотое сечение (методичка, 2.5). Пробные точки по (2.6), на каждой
+    итерации - одно новое f. eps_n = (b-a)/2, на каждой итерации eps_n *= tau."""
+    tau = (5 ** 0.5 - 1) / 2
+    x1 = a + (3 - 5 ** 0.5) / 2 * (b - a)
+    x2 = a + (5 ** 0.5 - 1) / 2 * (b - a)
     f1, f2 = F(x1), F(x2)
-    while (b - a) > eps:
-        if f1 < f2:
+    eps_n = (b - a) / 2
+    while eps_n > eps:
+        if f1 <= f2:
             b = x2
             x2, f2 = x1, f1
-            x1 = b - (b - a) / GOLDEN
+            x1 = b - tau * (b - a)
             f1 = F(x1)
         else:
             a = x1
             x1, f1 = x2, f2
-            x2 = a + (b - a) / GOLDEN
+            x2 = a + tau * (b - a)   # в методичке опечатка: там b - tau*(b-a), это точка x1
             f2 = F(x2)
+        eps_n *= tau
     return (a + b) / 2
 
 
-def parabolas(F, a, b, eps, max_iter=100):
-    """Метод парабол: вершина параболы через 3 точки -> новая точка."""
-    x1, x2, x3 = a, (a + b) / 2, b
-    f1, f2, f3 = F(x1), F(x2), F(x3)
-    for _ in range(max_iter):
-        den = (x2 - x1) * (f2 - f3) - (x2 - x3) * (f2 - f1)
-        if den == 0:
-            break
-        u = x2 - 0.5 * ((x2 - x1) ** 2 * (f2 - f3) - (x2 - x3) ** 2 * (f2 - f1)) / den
-        if not (x1 < u < x3):
-            break
-        fu = F(u)
-        if abs(u - x2) < eps:
-            return u if fu < f2 else x2
-        if u < x2:
-            if fu < f2: x3, f3, x2, f2 = x2, f2, u, fu
-            else:       x1, f1 = u, fu
+def _start_triple(F, a, b):
+    """Три точки x1<x2<x3 с f1 >= f2 <= f3 (2.9): итерации золотого сечения,
+    пока для пробных точек и одного из концов отрезка не выполнится (2.9)."""
+    tau = (5 ** 0.5 - 1) / 2
+    fa, fb = F(a), F(b)
+    x1, x2 = a + (1 - tau) * (b - a), a + tau * (b - a)
+    f1, f2 = F(x1), F(x2)
+    for _ in range(100):
+        if fa >= f1 <= f2:
+            return (a, x1, x2), (fa, f1, f2)
+        if f1 >= f2 <= fb:
+            return (x1, x2, b), (f1, f2, fb)
+        if f1 <= f2:
+            b, fb = x2, f2
+            x2, f2 = x1, f1
+            x1 = b - tau * (b - a); f1 = F(x1)
         else:
-            if fu < f2: x1, f1, x2, f2 = x2, f2, u, fu
-            else:       x3, f3 = u, fu
-    return min(((f1, x1), (f2, x2), (f3, x3)))[1]
+            a, fa = x1, f1
+            x1, f1 = x2, f2
+            x2 = a + tau * (b - a); f2 = F(x2)
+    return (a, x1, x2), (fa, f1, f2)      # минимум у границы: берём что есть
+
+
+def parabolas(F, a, b, eps, max_iter=100):
+    """Метод парабол (методичка, 2.7): коэффициенты (2.10), вершина (2.11).
+    Конец: |xbar_k - xbar_{k-1}| <= eps. Одно новое f на итерацию."""
+    (x1, x2, x3), (f1, f2, f3) = _start_triple(F, a, b)
+    xbar_prev = None
+    for _ in range(max_iter):
+        a1 = (f2 - f1) / (x2 - x1)
+        a2 = ((f3 - f1) / (x3 - x1) - a1) / (x3 - x2)
+        if a2 == 0:
+            return x2
+        xbar = 0.5 * (x1 + x2 - a1 / a2)
+        if xbar_prev is not None and abs(xbar - xbar_prev) <= eps:
+            return xbar
+        if not (x1 < xbar < x3) or xbar == x2:
+            return xbar
+        fbar = F(xbar)
+        xbar_prev = xbar
+        if xbar < x2:
+            if fbar >= f2: x1, f1 = xbar, fbar                   # x* в [xbar, x3]
+            else:          x3, f3, x2, f2 = x2, f2, xbar, fbar   # x* в [x1, x2]
+        else:
+            if f2 >= fbar: x1, f1, x2, f2 = x2, f2, xbar, fbar   # x* в [x2, x3]
+            else:          x3, f3 = xbar, fbar                   # x* в [x1, xbar]
+    return xbar_prev if xbar_prev is not None else x2
+
 
 def doubling_step(F, a, b, h0, eps):
     """Удвоение шага (исправленный вариант): от левого конца идём вправо,
@@ -132,102 +169,119 @@ def doubling_step(F, a, b, h0, eps):
 
 
 # с производными
-def midpoint(dF, a, b, eps):
-    """Средней точки: бисекция по знаку f'."""
-    while (b - a) > eps:
-        c = (a + b) / 2
-        d = dF(c)
-        if d > 0:   b = c
-        elif d < 0: a = c
-        else:       return c
-    return (a + b) / 2
+def midpoint(dF, a, b, eps, max_iter=200):
+    """Средней точки (методичка, 3.1): xbar=(a+b)/2, конец при |f'(xbar)| <= eps."""
+    xbar = (a + b) / 2
+    for _ in range(max_iter):
+        xbar = (a + b) / 2
+        d = dF(xbar)
+        if abs(d) <= eps:
+            break
+        if d > 0: b = xbar
+        else:     a = xbar
+    return xbar
 
 
 def chord(dF, a, b, eps, max_iter=200):
-    """Хорд: нуль f' ищем по секущей через (a, f'(a)), (b, f'(b)).
-    Остановка по |f'(x)| < eps."""
+    """Хорд (методичка, 3.2): xt по (3.2), конец при |f'(xt)| <= eps.
+    Если f'(a), f'(b) одного знака, минимум на конце отрезка."""
     da, db = dF(a), dF(b)
-    x = a
+    if da >= 0:
+        return a
+    if db <= 0:
+        return b
+    xt = a
     for _ in range(max_iter):
-        x = a - da * (b - a) / (db - da)
-        dx = dF(x)
-        if abs(dx) < eps:
+        xt = a - da / (da - db) * (a - b)
+        dx = dF(xt)
+        if abs(dx) <= eps:
             break
-        if dx > 0: b, db = x, dx
-        else:      a, da = x, dx
-    return x
+        if dx > 0: b, db = xt, dx
+        else:      a, da = xt, dx
+    return xt
 
 
 def newton(dF, d2F, x0, eps, max_iter=100):
-    """Ньютон: x_{i+1} <- x_{i} - f'(x)/f''(x)."""
+    """Ньютон (методичка, 3.3): x_{k+1} = x_k - f'(x_k)/f''(x_k),
+    конец при |f'(x_k)| <= eps. abs(x) > 1e8 - защита от расходимости."""
     x = x0
     for _ in range(max_iter):
-        d2 = d2F(x)
-        if d2 == 0:                           # на разошедшемся x разностная f'' может занулиться
+        d = dF(x)
+        if abs(d) <= eps:
             break
-        step = dF(x) / d2
-        x -= step
-        if abs(step) < eps or abs(x) > 1e8:   # сошлись / разошлись
-            break
-    return x
-
-
-def newton_raphson(F, dF, d2F, x0, eps, max_iter=200):
-    """Ньютон-Рафсон: x_{i+1} <- x_{i} - alpha*f'/f'', alpha дробим пополам,
-    пока f не уменьшится."""
-    x = x0
-    for _ in range(max_iter):
         d2 = d2F(x)
         if d2 == 0:
             break
-        step = dF(x) / d2
-        if abs(step) < eps:
+        x -= d / d2
+        if abs(x) > 1e8:
             break
-        alpha = 1.0
-        while F(x - alpha * step) >= F(x) and alpha > 1e-10:
-            alpha /= 2
-        x -= alpha * step
     return x
 
 
-def marquardt(F, dF, d2F, x0, eps, lam=1.0, max_iter=200):
-    """Марквардт: x <- x - f'/(f'' + lambda). Шаг удачный (f уменьшилась) ->
-    lambda/2, неудачный -> lambda*2 и пересчёт."""
+def newton_raphson(dF, d2F, x0, eps, max_iter=200):
+    """Ньютон-Рафсон (методичка, 3.4): x_{k+1} = x_k - tau_k f'/f'',
+    tau_k = f'(x_k)^2 / (f'(x_k)^2 + f'(xt)^2), xt = x_k - f'(x_k)/f''(x_k).
+    Конец при |f'(x_k)| <= eps."""
     x = x0
     for _ in range(max_iter):
-        g = dF(x)
-        if abs(g) < eps:
+        d = dF(x)
+        if abs(d) <= eps:
             break
-        while True:
-            xn = x - g / (d2F(x) + lam)
-            if F(xn) < F(x):
-                lam /= 2
-                x = xn
-                break
-            lam *= 2 # should also do x=xn?
-            if lam > 1e12:
-                return x
+        d2 = d2F(x)
+        if d2 == 0:
+            break
+        step = d / d2
+        dt = dF(x - step)
+        tau = d * d / (d * d + dt * dt)
+        x -= tau * step
+        if abs(x) > 1e8:
+            break
+    return x
+
+
+def marquardt(F, dF, d2F, x0, eps, mu0=None, max_iter=200):
+    """Марквардт (методичка, 3.4): x_{k+1} = x_k - f'(x_k)/(f''(x_k) + mu_k).
+    mu_0 - на порядок больше f''(x0); mu_{k+1} = mu_k/2, если f уменьшилась,
+    иначе 2*mu_k. Новая точка принимается всегда. Конец: |f'(x_k)| <= eps."""
+    x = x0
+    mu = 10 * abs(d2F(x0)) if mu0 is None else mu0
+    for _ in range(max_iter):
+        d = dF(x)
+        if abs(d) <= eps:
+            break
+        den = d2F(x) + mu
+        if den == 0:
+            break
+        xn = x - d / den
+        mu = mu / 2 if F(xn) < F(x) else 2 * mu
+        x = xn
+        if abs(x) > 1e8:
+            break
     return x
 
 
 # 6) глобальный поиск
-def piyavskii(F, a, b, L, eps, max_iter=5000):
-    """Метод ломаных (Пиявского): L - константа Липшица, eps - точность по
-    значению функции. Возвращает (x, f(x), число вычислений f)."""
-    pts = [(a, F(a)), (b, F(b))]
+def piyavskii(F, a, b, L, eps, max_iter=100000):
+    """Метод ломаных (методичка, 3.5). Пары (x, p) - вершины ломаной, хранятся
+    в куче по p. Шаг 1: (3.10). Шаг 2: берём пару с минимальным p, считаем f(x*).
+    Шаг 3: delta_k = f(x*) - p* <= eps -> конец. Шаг 4: (3.11), (3.12).
+    Возвращает (x*, f(x*), число вычислений f)."""
+    fa, fb = F(a), F(b)
+    x0 = (fa - fb + L * (a + b)) / (2 * L)
+    y0 = (fa + fb + L * (a - b)) / 2
+    heap = [(y0, x0)]
+    n = 2
     for _ in range(max_iter):
-        best = None
-        for i, ((x1, f1), (x2, f2)) in enumerate(zip(pts, pts[1:])):
-            x = (x1 + x2) / 2 + (f1 - f2) / (2 * L)           # пересечение «зубьев»
-            low = (f1 + f2) / 2 - L * (x2 - x1) / 2           # значение ломаной
-            if best is None or low < best[0]:
-                best = (low, x, i)
-        low, x, i = best
-        if min(p[1] for p in pts) - low < eps:
+        p, x = heapq.heappop(heap)
+        fx = F(x); n += 1
+        delta_k = fx - p
+        if delta_k <= eps:
             break
-        pts.insert(i + 1, (x, F(x)))
-    xm, fm = min(pts, key=lambda p: p[1])
-    return xm, fm, len(pts)
+        D = delta_k / (2 * L)
+        p_new = (fx + p) / 2
+        heapq.heappush(heap, (p_new, x - D))
+        heapq.heappush(heap, (p_new, x + D))
+    return x, fx, n
 
 
 ###############################################
@@ -322,7 +376,7 @@ def part5():
         for x0 in x0s:
             print(f'{x0:6.2f}{newton(d1, d2, x0, 1e-8):14.3e}'
                   f'{marquardt(g, d1, d2, x0, 1e-8):14.3e}'
-                  f'{newton_raphson(g, d1, d2, x0, 1e-8):16.3e}')
+                  f'{newton_raphson(d1, d2, x0, 1e-8):16.3e}')
     xs = np.arange(0, 3, 0.01)
     bad = next((x for x in xs if abs(newton(dg, d2g, x, 1e-8)) > 1e-4), None)
     print(f'\nметод Ньютона сходится при |x0| < {bad} (первое плохое x0 на сетке 0.01)')
